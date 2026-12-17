@@ -8,6 +8,7 @@
   <meta property="og:title" content="KERR-GRRMHD // Relativistic Kerr Ray-Tracer &amp; Geodesic Workstation" />
   <meta property="og:description" content="Interactive GPU general relativistic ray-tracing and Boyer-Lindquist Hamiltonian geodesic workstation built with Three.js and GLSL3." />
   <meta property="og:type" content="website" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23050608'/%3E%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%23f59e0b' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23000000' stroke='%2360a5fa' stroke-width='1.2'/%3E%3C/svg%3E" />
 
   <!-- Fonts: Inter (UI), STIX Two Text (Mathematical Serif), JetBrains Mono (Tabular Numerics) -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -60,23 +61,23 @@
       <div class="header-field">
         <label for="select-target" class="header-label hide-md">Target:</label>
         <select id="select-target" class="sci-select">
-          <option value="m87" selected>M87* (a* = 0.900, 6.5×10⁹ M☉)</option>
-          <option value="sgra">Sgr A* (a* = 0.500, 4.15×10⁶ M☉)</option>
-          <option value="cygx1">Cygnus X-1 (a* = 0.998, 21.2 M☉)</option>
-          <option value="gw150914">GW150914 Remnant (a* = 0.680, 62 M☉)</option>
-          <option value="schwarzschild">Schwarzschild Limit (a* = 0.000)</option>
+          <option value="m87" selected>M87* (a*=0.900, 6.5×10⁹ M☉)</option>
+          <option value="sgra">Sgr A* (a*=0.500, 4.15×10⁶ M☉)</option>
+          <option value="cygx1">Cygnus X-1 (a*=0.998, 21.2 M☉)</option>
+          <option value="gw150914">GW150914 (a*=0.680, 62 M☉)</option>
+          <option value="schwarzschild">Schwarzschild (a*=0.000)</option>
         </select>
       </div>
 
       <div class="header-sep hide-sm"></div>
 
       <div class="header-field">
-        <label for="select-colormap" class="header-label hide-lg">Transfer Map:</label>
+        <label for="select-colormap" class="header-label hide-lg">Map:</label>
         <select id="select-colormap" class="sci-select">
-          <option value="1" selected>1: Planckian Blackbody (Photorealistic)</option>
-          <option value="0">0: EHT 230 GHz Synchrotron (Hot-Iron)</option>
-          <option value="2">2: Bolometric Monochrome Intensity I_ν</option>
-          <option value="3">3: Relativistic Doppler Factor g-Map</option>
+          <option value="1" selected>1: Planckian Blackbody</option>
+          <option value="0">0: EHT 230 GHz Synchrotron</option>
+          <option value="2">2: Bolometric Monochrome I_ν</option>
+          <option value="3">3: Relativistic Doppler g-Map</option>
         </select>
       </div>
 
@@ -85,9 +86,9 @@
       <div class="header-field hide-md">
         <label for="select-quality" class="header-label hide-lg">GRRT:</label>
         <select id="select-quality" class="sci-select" title="Ray-tracing adaptive step budget and pixel ratio">
-          <option value="adaptive" selected>Adaptive (60 FPS)</option>
-          <option value="high">High (280 steps)</option>
-          <option value="ultra">Ultra (360 steps)</option>
+          <option value="adaptive" selected>Adaptive</option>
+          <option value="high">High (280)</option>
+          <option value="ultra">Ultra (360)</option>
         </select>
       </div>
     </div>
@@ -101,6 +102,9 @@
       </button>
       <button id="btn-toggle-docks" class="sci-btn active" title="Toggle left/right docked panels (Shortcut: H)">
         Panels
+      </button>
+      <button id="btn-export-png" class="sci-btn" title="Export high-resolution ACESFilmic PNG render">
+        Export PNG
       </button>
       <button id="btn-export-json" class="sci-btn primary-action" title="Export exact metric &amp; geodesic state to JSON">
         Export JSON
@@ -359,12 +363,12 @@
     </div>
 
     <div class="section-header">
-      <span>3. Effective Potential &amp; Phase Portrait</span>
+      <span>3. <span class="math-serif">V<sub>eff</sub>(r)</span> &amp; Phase Portrait</span>
       <span id="readout-particle-r" class="section-badge mono-num">r = 8.50 M</span>
     </div>
     <div class="section-body">
       <div class="oscilloscope-box">
-        <canvas id="potential-canvas" width="310" height="196"></canvas>
+        <canvas id="potential-canvas" width="310" height="156"></canvas>
       </div>
       <div class="oscilloscope-legend mono-num">
         <span class="legend-item"><span class="swatch-line-red"></span>r₊</span>

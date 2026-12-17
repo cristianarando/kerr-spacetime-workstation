@@ -125,21 +125,22 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 0 12px;
+  gap: 8px;
+  padding: 0 10px;
 }
 
 .header-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
+  flex-shrink: 1;
 }
 
 .brand-title-wrap {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   white-space: nowrap;
 }
 
@@ -180,13 +181,16 @@ body {
 .header-controls-center {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
+  flex-shrink: 1;
 }
 
 .header-field {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  min-width: 0;
 }
 
 .header-label {
@@ -199,12 +203,14 @@ body {
   width: 1px;
   height: 16px;
   background-color: var(--border-hairline);
+  flex-shrink: 0;
 }
 
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  flex-shrink: 0;
 }
 
 /* ============================================================================
@@ -305,7 +311,7 @@ body {
    Dock Sections & Controls
    ============================================================================ */
 .section-header {
-  padding: 7px 12px;
+  padding: 5.5px 12px;
   background-color: var(--surface-section);
   border-top: 1px solid var(--border-hairline);
   border-bottom: 1px solid var(--border-hairline);
@@ -317,7 +323,15 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   flex-shrink: 0;
+}
+
+.section-header .math-serif,
+.section-header .section-badge,
+.section-header .section-badge-accent {
+  text-transform: none;
+  white-space: nowrap;
 }
 
 .section-header:first-child {
@@ -337,14 +351,14 @@ body {
 }
 
 .section-body {
-  padding: 10px 12px;
+  padding: 7.5px 12px;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 6.5px;
 }
 
 .section-body.compact-rows {
-  gap: 2px;
+  gap: 1px;
 }
 
 .control-group {
@@ -564,9 +578,9 @@ input[type='range'].sci-slider::-webkit-slider-thumb:hover {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  padding: 3.5px 0;
+  padding: 2px 0;
   border-bottom: 1px solid rgba(30, 35, 46, 0.7);
-  font-size: 11px;
+  font-size: 10.5px;
   gap: 8px;
 }
 
@@ -602,12 +616,12 @@ input[type='range'].sci-slider::-webkit-slider-thumb:hover {
   background-color: var(--surface-well);
   border: 1px solid var(--border-hairline);
   border-radius: 3px;
-  padding: 6px;
+  padding: 5px;
 }
 
 #potential-canvas {
   width: 100%;
-  height: 196px;
+  height: 156px;
   display: block;
 }
 
@@ -719,15 +733,21 @@ input[type='range'].sci-slider::-webkit-slider-thumb:hover {
 /* ============================================================================
    Responsive Breakpoints
    ============================================================================ */
+@media (max-width: 1620px) {
+  .brand-subtitle,
+  .brand-divider,
+  .metric-badge {
+    display: none;
+  }
+}
+
 @media (max-width: 1280px) {
-  .metric-badge,
   .hide-lg {
     display: none;
   }
 }
 
 @media (max-width: 1024px) {
-  .brand-subtitle,
   .hide-md {
     display: none;
   }
@@ -747,4 +767,13 @@ input[type='range'].sci-slider::-webkit-slider-thumb:hover {
   .dock-right {
     width: min(88vw, 310px);
   }
+}
+
+html.software-gpu .workstation-header,
+html.software-gpu .dock-left,
+html.software-gpu .dock-right,
+html.software-gpu .status-footer {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background-color: rgba(11, 13, 18, 0.96);
 }

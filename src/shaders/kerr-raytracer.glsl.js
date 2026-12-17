@@ -50,6 +50,7 @@ export const kerrRaytracerFragmentShader = /* glsl */ `
   uniform float u_visualScale;
   uniform int u_colormap;
   uniform int u_maxSteps;
+  uniform int u_integratorOrder;
   uniform float u_diskVisible;
   uniform float u_jetsVisible;
   uniform float u_diskOuter;
@@ -180,16 +181,15 @@ export const kerrRaytracerFragmentShader = /* glsl */ `
     float rHit = sqrt(max(0.0, dot(xHit.xy, xHit.xy) - a * a));
     if (rHit < u_isco * 0.96 || rHit > u_diskOuter) return vec4(0.0);
 
-    // Smooth zero-torque inner taper and soft outer dissipation taper
-    float innerMask = smoothstep(u_isco * 0.96, u_isco * 1.06, rHit);
-    float outerMask = 1.0 - smoothstep(u_diskOuter * 0.62, u_diskOuter, rHit);
+    // Smooth zero-torque inner taper and long soft outer dissipation taper
+    float innerMask = smoothstep(u_isco * 0.96, u_isco * 1.07, rHit);
+    float outerMask = 1.0 - smoothstep(u_diskOuter * 0.48, u_diskOuter, rHit);
     float geomMask = innerMask * outerMask;
     if (geomMask < 0.002) return vec4(0.0);
 
     // Exact Page & Thorne normalized flux & effective temperature profile
     float ptFlux = evalPageThorneFluxNorm(max(rHit, u_isco * 1.005));
-    // Slight warm glow across the inner boundary transition so ISCO lip looks physical
-    float flux = max(ptFlux, 0.04 * exp(-pow((rHit - u_isco * 1.05) / (0.25 * u_isco), 2.0)));
+    float flux = max(ptFlux, 0.03 * exp(-pow((rHit - u_isco * 1.05) / (0.24 * u_isco), 2.0)));
     float tempNorm = pow(max(1e-5, flux), 0.25);
 
     // Dual-phase Keplerian shear advection in Cartesian coordinates (zero atan2 seam)
@@ -200,29 +200,31 @@ export const kerrRaytracerFragmentShader = /* glsl */ `
     float w0 = 1.0 - abs(2.0 * phase0 - 1.0);
     float w1 = 1.0 - w0;
 
-    float spiralTwist = 2.6 * u_prograde * log(max(1.0, rHit / max(1.0, u_isco)));
+    float spiralTwist = 2.8 * u_prograde * log(max(1.0, rHit / max(1.0, u_isco)));
     float ang0 = -omegaK * 15.0 * (phase0 - 0.5) + spiralTwist;
     float ang1 = -omegaK * 15.0 * (phase1 - 0.5) + spiralTwist;
 
     vec2 xy0 = mat2(cos(ang0), -sin(ang0), sin(ang0), cos(ang0)) * xHit.xy;
     vec2 xy1 = mat2(cos(ang1), -sin(ang1), sin(ang1), cos(ang1)) * xHit.xy;
 
-    float macro0 = fbm3(vec3(xy0 * 0.44, rHit * 1.20));
-    float macro1 = fbm3(vec3(xy1 * 0.44, rHit * 1.20));
+    float macro0 = fbm3(vec3(xy0 * 0.55, rHit * 1.45));
+    float macro1 = fbm3(vec3(xy1 * 0.55, rHit * 1.45));
     float mriFilaments = w0 * macro0 + w1 * macro1;
 
-    float ring0 = fbm3(vec3(xy0 * 0.18, rHit * 2.55 + 4.7));
-    float ring1 = fbm3(vec3(xy1 * 0.18, rHit * 2.55 + 4.7));
+    float ring0 = fbm3(vec3(xy0 * 0.20, rHit * 2.95 + 4.7));
+    float ring1 = fbm3(vec3(xy1 * 0.20, rHit * 2.95 + 4.7));
     float ringLanes = w0 * ring0 + w1 * ring1;
 
     // Micro-scale turbulent shredding concentrated near ISCO shear peak
-    float shearProximity = exp(-0.32 * max(0.0, rHit - u_isco));
-    float micro0 = fbm3(vec3(xy0 * 1.45, rHit * 3.10 + 11.3));
-    float micro1 = fbm3(vec3(xy1 * 1.45, rHit * 3.10 + 11.3));
+    float shearProximity = exp(-0.34 * max(0.0, rHit - u_isco));
+    float micro0 = fbm3(vec3(xy0 * 1.65, rHit * 3.40 + 11.3));
+    float micro1 = fbm3(vec3(xy1 * 1.65, rHit * 3.40 + 11.3));
     float microTurbulence = mix(0.5, w0 * micro0 + w1 * micro1, shearProximity);
 
-    float densityDetail = clamp(0.42 + 0.58 * mriFilaments + 0.36 * (ringLanes - 0.5) + 0.24 * (microTurbulence - 0.5), 0.16, 1.45);
-    float emissionDetail = clamp(0.45 + 0.72 * mriFilaments + 0.42 * (ringLanes - 0.5) + 0.22 * (microTurbulence - 0.5), 0.15, 1.55);
+    float filSharp = pow(clamp(mriFilaments * 1.15, 0.0, 1.0), 1.45);
+    float ringSharp = pow(clamp(ringLanes * 1.12, 0.0, 1.0), 1.35);
+    float densityDetail = clamp(0.28 + 0.72 * filSharp + 0.45 * (ringSharp - 0.45) + 0.26 * (microTurbulence - 0.5), 0.12, 1.50);
+    float emissionDetail = clamp(0.25 + 0.92 * filSharp + 0.58 * (ringSharp - 0.45) + 0.28 * (microTurbulence - 0.5), 0.10, 1.65);
 
     // Exact covariant Kerr redshift factor g = E_obs / E_em = 1 / [lapseObs * u^t * (1 - Omega * b)]
     float b = xHit.x * pHit.y - xHit.y * pHit.x; // Exact conserved Lz / E
@@ -235,26 +237,26 @@ export const kerrRaytracerFragmentShader = /* glsl */ `
     float mu = clamp(abs(dxdlHit.z) / max(1e-5, length(dxdlHit)), 0.08, 1.0);
     float limb = 0.40 + 0.60 * mu;
 
-    // Liouville invariant specific intensity I_obs = g^4 I_em (softened slightly at extreme tail to keep detail)
+    // Liouville invariant specific intensity I_obs = g^4 I_em
     float mdotScale = pow(clamp(u_mdot / 0.18, 0.05, 5.0), 0.25);
     float gBoost = pow(clamp(gEff, 0.28, 1.95), 3.6);
-    float hdrRadiance = flux * emissionDetail * limb * gBoost * (1.65 * mdotScale);
+    float hdrRadiance = flux * emissionDetail * limb * gBoost * (1.75 * mdotScale) * outerMask;
 
     vec3 col;
     if (u_colormap == 0) {
       col = colormapEHT230GHz(hdrRadiance * 1.15);
     } else if (u_colormap == 1) {
-      col = colormapPlanckian(tempNorm * (0.75 + 0.35 * emissionDetail), gEff, hdrRadiance * 1.05, mdotScale);
+      col = colormapPlanckian(tempNorm * (0.68 + 0.42 * emissionDetail), gEff, hdrRadiance, mdotScale);
     } else if (u_colormap == 2) {
       col = colormapMonochrome(hdrRadiance * 0.95);
     } else {
-      col = colormapDopplerG(gEff, flux * emissionDetail * limb * 1.35);
+      col = colormapDopplerG(gEff, flux * emissionDetail * limb * 1.40 * outerMask);
     }
 
-    // Physical optical depth so outer filaments are delicately translucent while dense midplane blocks background
-    float tau0 = (0.85 + 1.35 * densityDetail) * geomMask;
+    // Physical optical depth fading cleanly to 0 at disk edge
+    float tau0 = (0.75 + 1.45 * densityDetail) * geomMask;
     float alpha = 1.0 - exp(-tau0 / max(0.18, mu));
-    return vec4(col, clamp(alpha, 0.0, 0.96));
+    return vec4(col, clamp(alpha, 0.0, 0.95));
   }
 
   // Subtle volumetric Blandford-Znajek parabolic synchrotron polar sheath
@@ -271,10 +273,11 @@ export const kerrRaytracerFragmentShader = /* glsl */ `
     float sheath = exp(-pow((uRad - 0.72) / 0.32, 2.0)) + 0.28 * exp(-uRad * uRad * 3.5);
     float axialEnv = smoothstep(u_rPlus * 0.9, u_rPlus * 2.2, zAbs) * (1.0 - smoothstep(10.0, 24.0, zAbs));
 
-    // Seamless helical magnetic field lines advecting outward along +-z
+    // Seamless helical magnetic field lines advecting outward along +-z (fast 2-octave 3D noise)
     float helixAng = zAbs * 0.75 - u_time * 0.85 * sign(x.z) * u_prograde;
     vec2 hxy = mat2(cos(helixAng), -sin(helixAng), sin(helixAng), cos(helixAng)) * (x.xy / max(0.25, rJet));
-    float filaments = fbm3(vec3(hxy * 1.85, zAbs * 0.42 - u_time * 1.1));
+    vec3 jCoord = vec3(hxy * 1.85, zAbs * 0.42 - u_time * 1.1);
+    float filaments = 0.66 * vnoise3(jCoord) + 0.34 * vnoise3(jCoord * 2.07 + 5.3);
     float knotWave = 0.75 + 0.25 * sin(zAbs * 1.6 - u_time * 1.8);
 
     // Relativistic jet bulk Doppler beaming: approaching pole outshines counter-jet
@@ -285,8 +288,8 @@ export const kerrRaytracerFragmentShader = /* glsl */ `
     float deltaJet = 1.0 / (gammaJet * (1.0 - dot(vJet, kHat)));
     float syncBoost = pow(clamp(mix(1.0, deltaJet, u_doppler), 0.25, 2.4), 2.7);
 
-    float spinPower = a * a * clamp(u_mdot / 0.18, 0.15, 3.0);
-    float emiss = sheath * axialEnv * (0.32 + 0.88 * pow(filaments, 1.4)) * knotWave * spinPower * syncBoost * 0.042;
+    float spinPower = a * a * clamp(u_mdot / 0.18, 0.15, 1.45);
+    float emiss = sheath * axialEnv * (0.32 + 0.88 * pow(filaments, 1.4)) * knotWave * spinPower * syncBoost * 0.018;
 
     vec3 jetCol = (u_colormap == 1)
       ? mix(vec3(0.42, 0.56, 0.95), vec3(0.86, 0.92, 1.0), filaments)
@@ -296,7 +299,7 @@ export const kerrRaytracerFragmentShader = /* glsl */ `
     }
 
     float alpha = 1.0 - exp(-emiss * ds);
-    return vec4(jetCol * (emiss * ds * 1.8), clamp(alpha, 0.0, 0.45));
+    return vec4(jetCol * (emiss * ds * 1.6), clamp(alpha, 0.0, 0.35));
   }
 
   void main() {
@@ -351,26 +354,44 @@ export const kerrRaytracerFragmentShader = /* glsl */ `
         break;
       }
 
-      // Adaptive step size: tight near horizon / photon shell and near equatorial disk plane
-      float h = clamp(0.088 * (rCurr - u_rPlus * 0.78), 0.026, 1.65);
-      if (u_diskVisible > 0.5 && rCurr < u_diskOuter * 1.25) {
-        h = min(h, max(0.026, 0.34 * abs(x.z) + 0.028));
+      // Adaptive step size: tight near horizon / strong-field disk plane, larger in flat outer space
+      float hMax = rCurr > 20.0 ? 3.5 : 1.45;
+      float h = clamp(0.088 * (rCurr - u_rPlus * 0.78), 0.030, hMax);
+      if (u_diskVisible > 0.5 && rCurr < 6.5 && abs(x.z) < 1.2) {
+        h = min(h, max(0.030, 0.38 * abs(x.z) + 0.030));
       }
-      if (u_jetsVisible > 0.5 && rCurr < 24.0 && length(x.xy) < 6.0) {
-        h = min(h, 0.55);
+      if (
+        u_jetsVisible > 0.5 &&
+        abs(x.z) > u_rPlus * 0.85 &&
+        abs(x.z) < 23.0 &&
+        length(x.xy) < (0.65 * u_rPlus + 0.58 * pow(abs(x.z), 0.58))
+      ) {
+        h = min(h, 0.62);
       }
 
-      // 4th-order Runge-Kutta backward integration (step = -h)
+      // Backward integration step (dt = -h)
       float dt = -h;
-      vec3 k2_x, k2_p, k3_x, k3_p, k4_x, k4_p;
-      float rTmp;
+      vec3 xNext, pNext, kEndX;
 
-      evalKerrSchildRHS(x + 0.5 * dt * k1_x, p + 0.5 * dt * k1_p, a, k2_x, k2_p, rTmp);
-      evalKerrSchildRHS(x + 0.5 * dt * k2_x, p + 0.5 * dt * k2_p, a, k3_x, k3_p, rTmp);
-      evalKerrSchildRHS(x + dt * k3_x,       p + dt * k3_p,       a, k4_x, k4_p, rTmp);
-
-      vec3 xNext = x + (dt / 6.0) * (k1_x + 2.0 * k2_x + 2.0 * k3_x + k4_x);
-      vec3 pNext = p + (dt / 6.0) * (k1_p + 2.0 * k2_p + 2.0 * k3_p + k4_p);
+      if (u_integratorOrder <= 1) {
+        // 2nd-order Midpoint (RK2): 2x faster for interactive / adaptive mode
+        vec3 k2_x, k2_p;
+        float rTmp;
+        evalKerrSchildRHS(x + 0.5 * dt * k1_x, p + 0.5 * dt * k1_p, a, k2_x, k2_p, rTmp);
+        xNext = x + dt * k2_x;
+        pNext = p + dt * k2_p;
+        kEndX = k2_x;
+      } else {
+        // 4th-order Runge-Kutta (RK4): high-accuracy photon ring winding
+        vec3 k2_x, k2_p, k3_x, k3_p, k4_x, k4_p;
+        float rTmp;
+        evalKerrSchildRHS(x + 0.5 * dt * k1_x, p + 0.5 * dt * k1_p, a, k2_x, k2_p, rTmp);
+        evalKerrSchildRHS(x + 0.5 * dt * k2_x, p + 0.5 * dt * k2_p, a, k3_x, k3_p, rTmp);
+        evalKerrSchildRHS(x + dt * k3_x,       p + dt * k3_p,       a, k4_x, k4_p, rTmp);
+        xNext = x + (dt / 6.0) * (k1_x + 2.0 * k2_x + 2.0 * k3_x + k4_x);
+        pNext = p + (dt / 6.0) * (k1_p + 2.0 * k2_p + 2.0 * k3_p + k4_p);
+        kEndX = k4_x;
+      }
 
       // Subtle volumetric relativistic polar jet accumulation
       if (u_jetsVisible > 0.5 && a > 0.04 && transmittance > 0.02) {
@@ -389,7 +410,7 @@ export const kerrRaytracerFragmentShader = /* glsl */ `
         float frac = denomZ > 1e-7 ? abs(x.z) / denomZ : 0.5;
         vec3 xHit = mix(x, xNext, frac);
         vec3 pHit = mix(p, pNext, frac);
-        vec3 dxdlHit = mix(k1_x, k4_x, frac);
+        vec3 dxdlHit = mix(k1_x, kEndX, frac);
 
         vec4 diskSample = shadeDiskCrossing(xHit, pHit, dxdlHit, a, lapseObs);
         if (diskSample.a > 0.002) {

@@ -55,11 +55,10 @@ export const scientificColormapsGLSL = /* glsl */ `
 
   // Mode 1: Photorealistic Relativistic Planckian Blackbody
   vec3 colormapPlanckian(float tempNorm, float gEff, float hdrFlux, float mdotScale) {
-    float intrinsicK = mix(1150.0, 7400.0 * mdotScale, clamp(pow(max(0.0, tempNorm), 0.75), 0.0, 1.35));
-    float observedK = intrinsicK * clamp(gEff, 0.32, 2.25);
+    float intrinsicK = mix(1250.0, 6600.0 * mdotScale, clamp(pow(max(0.0, tempNorm), 0.72), 0.0, 1.35));
+    float observedK = intrinsicK * clamp(pow(max(0.25, gEff), 1.18), 0.30, 2.50);
     vec3 chroma = blackbodyLinear(observedK);
-    // Warm-core chromaticity normalization + HDR radiance
-    float luminance = max(0.0, hdrFlux);
+    float luminance = max(0.0, hdrFlux * 0.86);
     return chroma * luminance;
   }
 

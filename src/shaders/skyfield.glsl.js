@@ -72,26 +72,15 @@ export const skyfieldFragmentShader = /* glsl */ `
     vec3 id = floor(p);
     vec3 f = fract(p);
 
-    vec3 accum = vec3(0.0);
-    // Check 3x3x3 neighbor cells to eliminate cube-cell boundary clipping
-    for (int z = -1; z <= 1; z++) {
-      for (int y = -1; y <= 1; y++) {
-        for (int x = -1; x <= 1; x++) {
-          vec3 nb = vec3(float(x), float(y), float(z));
-          vec3 cell = id + nb;
-          vec3 rnd = hash33(cell);
-          if (rnd.x > density) continue;
+    vec3 rnd = hash33(id);
+    if (rnd.x > density) return vec3(0.0);
 
-          vec3 starPos = nb + 0.18 + 0.64 * rnd;
-          float d = length(f - starPos);
-          float core = exp(-d * d * sharpness);
-          float mag = pow(hash31(cell + 7.31), 7.5);
-          vec3 col = starBlackbody(rnd.y);
-          accum += col * core * mag * intensityScale;
-        }
-      }
-    }
-    return accum;
+    // Keep star center within [0.24, 0.76]^3 so Gaussian PSF decays cleanly inside cell boundary
+    vec3 starPos = 0.24 + 0.52 * rnd;
+    float d = length(f - starPos);
+    float core = exp(-d * d * sharpness);
+    float mag = pow(hash31(id + 7.31), 6.5);
+    return starBlackbody(rnd.y) * core * mag * intensityScale;
   }
 
   void main() {

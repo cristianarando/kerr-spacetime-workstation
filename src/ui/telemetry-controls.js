@@ -57,7 +57,8 @@ export function initTelemetryAndControls({
   overlays,
   camera,
   controls,
-  onQualityChange
+  onQualityChange,
+  onExportPNG
 }) {
   const el = (id) => document.getElementById(id);
 
@@ -118,7 +119,7 @@ export function initTelemetryAndControls({
 
     const fmt = (v) => (v >= 0 ? `+${v.toFixed(3)}` : v.toFixed(3));
     if (domTensorCoords) {
-      domTensorCoords.textContent = `at r = ${r.toFixed(2)}M, θ = ${((th * 180) / Math.PI).toFixed(0)}°`;
+      domTensorCoords.textContent = `r = ${r.toFixed(2)}M, θ = ${((th * 180) / Math.PI).toFixed(0)}°`;
     }
     if (domGtt) domGtt.textContent = fmt(g.g_tt);
     if (domGtphi) domGtphi.textContent = fmt(g.g_tphi);
@@ -362,9 +363,9 @@ export function initTelemetryAndControls({
       document.querySelectorAll('.cam-btn').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       const mode = btn.dataset.cam;
-      if (mode === 'default') setCameraInclinationPreservingAzimuth(78.0, 34.0, true);
-      else if (mode === 'edge') setCameraInclinationPreservingAzimuth(87.0, 30.0, true);
-      else if (mode === 'polar') setCameraInclinationPreservingAzimuth(6.0, 36.0, true);
+      if (mode === 'default') setCameraInclinationPreservingAzimuth(78.0, 48.0, true);
+      else if (mode === 'edge') setCameraInclinationPreservingAzimuth(87.0, 44.0, true);
+      else if (mode === 'polar') setCameraInclinationPreservingAzimuth(6.0, 50.0, true);
       else if (mode === 'flamm') {
         if (!overlays.flammLayer.visible) {
           overlays.flammLayer.visible = true;
@@ -452,6 +453,16 @@ export function initTelemetryAndControls({
       });
     });
   });
+
+  // Export High-Resolution PNG Render
+  const btnExportPng = el('btn-export-png');
+  if (btnExportPng && onExportPNG) {
+    btnExportPng.addEventListener('click', () => {
+      const targetName = el('select-target')?.value || 'kerr';
+      const cmap = el('select-colormap')?.value || '1';
+      onExportPNG(`kerr-${targetName}-map${cmap}.png`);
+    });
+  }
 
   // Export Exact State & Metric Tensor JSON
   el('btn-export-json').addEventListener('click', async () => {

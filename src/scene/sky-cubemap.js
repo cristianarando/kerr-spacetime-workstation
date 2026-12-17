@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { skyfieldVertexShader, skyfieldFragmentShader } from '../shaders/skyfield.glsl.js';
 
-export function bakeSkyCubemap(renderer, size = 1024) {
+export function bakeSkyCubemap(renderer, size = 512) {
   const cubeRenderTarget = new THREE.WebGLCubeRenderTarget(size, {
     type: THREE.HalfFloatType,
     format: THREE.RGBAFormat,

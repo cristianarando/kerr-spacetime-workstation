@@ -3,6 +3,7 @@
  */
 
 import * as THREE from 'three';
+import gsap from 'gsap';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -66,7 +67,7 @@ const camera = new THREE.PerspectiveCamera(
   600
 );
 const initPolarRad = THREE.MathUtils.degToRad(physicsState.inclinationDeg);
-const initDist = 34.0;
+const initDist = 48.0;
 camera.position.set(
   0.0,
   initDist * Math.cos(initPolarRad),
@@ -92,7 +93,7 @@ controls.enableDamping = true;
 controls.dampingFactor = 0.055;
 controls.target.set(0, 0, 0);
 controls.minDistance = 5.0;
-controls.maxDistance = 140.0;
+controls.maxDistance = 180.0;
 
 // Half-float HDR render target prevents intensity clamping > 1.0 before bloom & ACES Filmic
 const hdrRenderTarget = new THREE.WebGLRenderTarget(
@@ -120,7 +121,28 @@ composer.addPass(new OutputPass());
 // ============================================================================
 // 2. HDR SKYFIELD CUBEMAP & OUTGOING KERR-SCHILD RAY-TRACER FULLSCREEN QUAD
 // ============================================================================
-const skyCubeTarget = bakeSkyCubemap(renderer, 1024);
+const glCtx = renderer.getContext();
+const debugInfo = glCtx.getExtension('WEBGL_debug_renderer_info');
+const unmaskedRenderer = debugInfo ? String(glCtx.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) || '') : '';
+const baseRenderer = String(glCtx.getParameter(glCtx.RENDERER) || '');
+const gpuRendererName = `${unmaskedRenderer} ${baseRenderer}`;
+const isSoftwareGPUString = /swiftshader|llvmpipe|softpipe|mesa|software|google swiftshader/i.test(gpuRendererName);
+
+// Probe real GPU execution speed with a 256px sky cubemap + 1x1 readPixels fence before Frame 1
+const probeStart = performance.now();
+let skyCubeTarget = bakeSkyCubemap(renderer, 256);
+const probePx = new Uint8Array(4);
+glCtx.readPixels(0, 0, 1, 1, glCtx.RGBA, glCtx.UNSIGNED_BYTE, probePx);
+const bakeMs = performance.now() - probeStart;
+const isSoftwareOrSlowGPU = isSoftwareGPUString || bakeMs > 28.0;
+if (isSoftwareOrSlowGPU) {
+  document.documentElement.classList.add('software-gpu');
+}
+
+if (!isSoftwareOrSlowGPU) {
+  skyCubeTarget.dispose();
+  skyCubeTarget = bakeSkyCubemap(renderer, 512);
+}
 
 const invViewProjMatrix = new THREE.Matrix4();
 const viewProjMatrix = new THREE.Matrix4();
@@ -145,10 +167,11 @@ const raytracerMat = new THREE.RawShaderMaterial({
     u_doppler: { value: physicsState.dopplerEnabled },
     u_visualScale: { value: VISUAL_SCALE },
     u_colormap: { value: physicsState.colormapMode },
-    u_maxSteps: { value: 280 },
+    u_maxSteps: { value: isSoftwareOrSlowGPU ? 92 : 220 },
+    u_integratorOrder: { value: isSoftwareOrSlowGPU ? 1 : 2 },
     u_diskVisible: { value: 1.0 },
     u_jetsVisible: { value: 1.0 },
-    u_diskOuter: { value: 16.5 },
+    u_diskOuter: { value: 12.5 },
     u_ptX0: { value: invariants.pageThorne.x0 },
     u_ptAeff: { value: invariants.pageThorne.aEff },
     u_ptRoots: { value: new THREE.Vector3(invariants.pageThorne.x1, invariants.pageThorne.x2, invariants.pageThorne.x3) },
@@ -175,6 +198,11 @@ const overlays = createManifoldOverlays({
 const oscilloscope = createOscilloscope(document.getElementById('potential-canvas'));
 
 let uiController = null;
+let dirtyFramesLeft = 90;
+
+function markSceneDirty(frames = 90) {
+  dirtyFramesLeft = Math.max(dirtyFramesLeft, frames);
+}
 
 function syncAllWithPhysics() {
   invariants = computeKerrInvariants(physicsState);
@@ -199,42 +227,83 @@ function syncAllWithPhysics() {
 
   overlays.syncWithPhysics(invariants);
   if (uiController) uiController.updateStaticTelemetryDOM(invariants);
+  markSceneDirty(12);
 }
+
+gsap.ticker.lagSmoothing(0);
 
 // Adaptive Resolution & Raymarch Budget Controller
 let isUserOrbiting = false;
 let settleTimeout = null;
+let currentDpr = -1;
+let rollingFrameMs = isSoftwareOrSlowGPU ? 75.0 : 14.0;
+let prevAnimateTimestamp = performance.now();
 
 function applyRenderQuality() {
   const nativeDpr = window.devicePixelRatio || 1;
-  let targetDpr = Math.min(nativeDpr, 1.75);
-  let maxSteps = 280;
+  let targetDpr = Math.min(nativeDpr, 1.5);
+  let maxSteps = 220;
+  let integratorOrder = 2;
+  let bloomEnabled = true;
 
   if (physicsState.renderQuality === 'adaptive') {
-    if (isUserOrbiting) {
-      targetDpr = Math.min(nativeDpr, 1.0);
-      maxSteps = 180;
+    if (isSoftwareOrSlowGPU || rollingFrameMs > 55.0) {
+      targetDpr = isUserOrbiting ? 0.34 : 0.40;
+      maxSteps = isUserOrbiting ? 84 : 104;
+      integratorOrder = 1;
+      bloomEnabled = false;
+    } else if (isUserOrbiting) {
+      targetDpr = Math.min(nativeDpr, 0.95);
+      maxSteps = 140;
+      integratorOrder = 1;
+      bloomEnabled = true;
+    } else if (rollingFrameMs > 30.0) {
+      targetDpr = Math.min(nativeDpr, 0.90);
+      maxSteps = 140;
+      integratorOrder = 1;
+      bloomEnabled = true;
     } else {
-      targetDpr = Math.min(nativeDpr, 1.75);
-      maxSteps = 280;
+      targetDpr = Math.min(nativeDpr, 1.65);
+      maxSteps = 240;
+      integratorOrder = 2;
+      bloomEnabled = true;
     }
   } else if (physicsState.renderQuality === 'high') {
     targetDpr = Math.min(nativeDpr, 1.75);
     maxSteps = 280;
+    integratorOrder = 2;
+    bloomEnabled = true;
   } else if (physicsState.renderQuality === 'ultra') {
     targetDpr = Math.min(nativeDpr, 2.0);
     maxSteps = 360;
+    integratorOrder = 2;
+    bloomEnabled = true;
   }
 
-  renderer.setPixelRatio(targetDpr);
-  composer.setPixelRatio(targetDpr);
+  bloomPass.enabled = bloomEnabled;
+  if (Math.abs(targetDpr - currentDpr) > 0.01) {
+    currentDpr = targetDpr;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    renderer.setPixelRatio(targetDpr);
+    renderer.setSize(w, h);
+    composer.setPixelRatio(targetDpr);
+    composer.setSize(w, h);
+  }
   raytracerMat.uniforms.u_maxSteps.value = maxSteps;
+  raytracerMat.uniforms.u_integratorOrder.value = integratorOrder;
+  markSceneDirty(4);
 }
 
 controls.addEventListener('start', () => {
   isUserOrbiting = true;
   if (settleTimeout) clearTimeout(settleTimeout);
   applyRenderQuality();
+  markSceneDirty(20);
+});
+
+controls.addEventListener('change', () => {
+  markSceneDirty(10);
 });
 
 controls.addEventListener('end', () => {
@@ -245,6 +314,69 @@ controls.addEventListener('end', () => {
   }, 140);
 });
 
+// Mark dirty on any interactive UI click/input/change (covers GSAP animations while paused)
+document.addEventListener('click', () => markSceneDirty(90), true);
+document.addEventListener('input', () => markSceneDirty(20), true);
+document.addEventListener('change', () => markSceneDirty(90), true);
+
+function exportViewportPNG(filename = 'kerr-black-hole.png') {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  const prevSteps = raytracerMat.uniforms.u_maxSteps.value;
+  const prevOrder = raytracerMat.uniforms.u_integratorOrder.value;
+  const prevBloom = bloomPass.enabled;
+
+  // Render crisp full-pipeline ACESFilmic frame synchronously (fast on software GPU, full RK4+Bloom on hardware GPU)
+  const exportDpr = isSoftwareOrSlowGPU ? 0.50 : 1.0;
+  bloomPass.enabled = !isSoftwareOrSlowGPU;
+  renderer.setPixelRatio(exportDpr);
+  renderer.setSize(w, h);
+  composer.setPixelRatio(exportDpr);
+  composer.setSize(w, h);
+  raytracerMat.uniforms.u_maxSteps.value = isSoftwareOrSlowGPU ? 105 : 220;
+  raytracerMat.uniforms.u_integratorOrder.value = isSoftwareOrSlowGPU ? 1 : 2;
+
+  camera.updateMatrixWorld();
+  viewProjMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  invViewProjMatrix.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
+  raytracerMat.uniforms.u_camPos.value.copy(camera.position);
+
+  composer.render();
+  const dataUrl = renderer.domElement.toDataURL('image/png');
+
+  // Restore adaptive quality cleanly
+  bloomPass.enabled = prevBloom;
+  raytracerMat.uniforms.u_maxSteps.value = prevSteps;
+  raytracerMat.uniforms.u_integratorOrder.value = prevOrder;
+  currentDpr = -1;
+  applyRenderQuality();
+  composer.render();
+
+  const triggerDownload = (href, revokeAfter = false) => {
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    if (revokeAfter) {
+      setTimeout(() => URL.revokeObjectURL(href), 2000);
+    }
+  };
+
+  try {
+    const byteString = atob(dataUrl.split(',')[1]);
+    const bytes = new Uint8Array(byteString.length);
+    for (let i = 0; i < byteString.length; i++) {
+      bytes[i] = byteString.charCodeAt(i);
+    }
+    const blob = new Blob([bytes], { type: 'image/png' });
+    triggerDownload(URL.createObjectURL(blob), true);
+  } catch {
+    triggerDownload(dataUrl, false);
+  }
+}
+
 uiController = initTelemetryAndControls({
   physicsState,
   geodesicState,
@@ -253,7 +385,8 @@ uiController = initTelemetryAndControls({
   overlays,
   camera,
   controls,
-  onQualityChange: () => applyRenderQuality()
+  onQualityChange: () => applyRenderQuality(),
+  onExportPNG: exportViewportPNG
 });
 
 syncAllWithPhysics();
@@ -265,9 +398,15 @@ applyRenderQuality();
 // ============================================================================
 const clock = new THREE.Clock();
 let phaseSampleCounter = 0;
+let frameCounter = 0;
+const lastCamPos = new THREE.Vector3(Infinity, Infinity, Infinity);
+const lastCamQuat = new THREE.Quaternion();
 
 function animate() {
-  requestAnimationFrame(animate);
+  frameCounter++;
+  const frameStart = performance.now();
+  const realIntervalMs = Math.min(500.0, frameStart - prevAnimateTimestamp);
+  prevAnimateTimestamp = frameStart;
 
   const delta = Math.min(clock.getDelta(), 0.05);
   const activeScale = physicsState.isPaused ? 0.0 : physicsState.timeScale;
@@ -309,18 +448,52 @@ function animate() {
   controls.update();
   camera.updateMatrixWorld();
 
-  // Keep camera matrices & inclination strictly synchronized with GPU ray-tracer
-  viewProjMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-  invViewProjMatrix.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
-  raytracerMat.uniforms.u_camPos.value.copy(camera.position);
-  raytracerMat.uniforms.u_time.value += delta * Math.max(0.25, activeScale);
+  const camMoved =
+    lastCamPos.distanceToSquared(camera.position) > 1e-7 ||
+    1.0 - Math.abs(lastCamQuat.dot(camera.quaternion)) > 1e-7;
+  if (camMoved) {
+    lastCamPos.copy(camera.position);
+    lastCamQuat.copy(camera.quaternion);
+    markSceneDirty(4);
+  }
 
-  uiController.syncInclinationFromCamera(invariants);
-  uiController.updateLiveFrameDOM(invariants, dtau);
-  oscilloscope.render(physicsState, invariants, geodesicState);
+  const shouldRenderFrame = !physicsState.isPaused || camMoved || dirtyFramesLeft > 0;
+  if (dirtyFramesLeft > 0) dirtyFramesLeft--;
 
-  composer.render();
-  labelRenderer.render(scene, camera);
+  if (shouldRenderFrame) {
+    // Keep camera matrices & inclination strictly synchronized with GPU ray-tracer
+    viewProjMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    invViewProjMatrix.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
+    raytracerMat.uniforms.u_camPos.value.copy(camera.position);
+    if (!physicsState.isPaused) {
+      raytracerMat.uniforms.u_time.value += delta * Math.max(0.25, activeScale);
+    }
+
+    uiController.syncInclinationFromCamera(invariants);
+    uiController.updateLiveFrameDOM(invariants, dtau);
+    oscilloscope.render(physicsState, invariants, geodesicState);
+
+    composer.render();
+    labelRenderer.render(scene, camera);
+
+    if (isSoftwareOrSlowGPU) {
+      glCtx.flush();
+    }
+
+    const frameCost = Math.max(performance.now() - frameStart, realIntervalMs);
+    rollingFrameMs = rollingFrameMs * 0.8 + frameCost * 0.2;
+    if (physicsState.renderQuality === 'adaptive' && frameCounter % 4 === 0) {
+      applyRenderQuality();
+    }
+  }
+
+  if (physicsState.isPaused && dirtyFramesLeft <= 0 && !camMoved) {
+    setTimeout(() => requestAnimationFrame(animate), 120);
+  } else if (isSoftwareOrSlowGPU || rollingFrameMs > 55.0) {
+    setTimeout(() => requestAnimationFrame(animate), 180);
+  } else {
+    requestAnimationFrame(animate);
+  }
 }
 
 window.addEventListener('resize', () => {
@@ -331,6 +504,7 @@ window.addEventListener('resize', () => {
   renderer.setSize(w, h);
   composer.setSize(w, h);
   labelRenderer.setSize(w, h);
+  currentDpr = -1;
   applyRenderQuality();
 });
 
