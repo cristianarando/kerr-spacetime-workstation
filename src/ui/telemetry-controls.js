@@ -60,11 +60,12 @@ export function initTelemetryAndControls({
   controls,
   flushControlsMomentum,
   onQualityChange,
+  onDocksVisibilityChange,
   onExportPNG
 }) {
   const el = (id) => document.getElementById(id);
 
-  // Cache hot-path DOM elements updated per frame
+  // Cache hot-path DOM elements
   const domProperTime = el('status-proper-time');
   const domCoordTime = el('status-coord-time');
   const domDtau = el('status-dtau');
@@ -83,6 +84,17 @@ export function initTelemetryAndControls({
   const domShadowReadout = el('readout-shadow');
 
   let preDecomposeState = null;
+  let docksVisible = true;
+  let lastLiveDomMs = -1000;
+  const domTextCache = Object.create(null);
+  const scratchOffset = new THREE.Vector3();
+
+  function setTextIfChanged(key, node, nextVal) {
+    if (node && domTextCache[key] !== nextVal) {
+      domTextCache[key] = nextVal;
+      node.textContent = nextVal;
+    }
+  }
 
   function updateStaticTelemetryDOM(invariants) {
     el('val-spin').textContent = invariants.a.toFixed(3);
@@ -114,36 +126,50 @@ export function initTelemetryAndControls({
     el('readout-kretschmann').textContent = `${invariants.kretschmannHorizon.toFixed(3)} M⁻⁴`;
   }
 
-  function updateLiveFrameDOM(invariants, effectiveDtau) {
-    const r = Math.max(invariants.rPlus * 1.01, geodesicState.r);
-    const th = geodesicState.theta;
-    const g = evaluateCovariantMetricTensor(r, th, invariants.a);
+  function updateLiveFrameDOM(invariants, effectiveDtau, force = false) {
+    const now = performance.now();
+    if (!force && now - lastLiveDomMs < 66.0) return;
+    lastLiveDomMs = now;
 
-    const fmt = (v) => (v >= 0 ? `+${v.toFixed(3)}` : v.toFixed(3));
-    if (domTensorCoords) {
-      domTensorCoords.textContent = `r = ${r.toFixed(2)}M, θ = ${((th * 180) / Math.PI).toFixed(0)}°`;
+    setTextIfChanged('tau', domProperTime, `${physicsState.properTimeTau.toFixed(2)} M`);
+    setTextIfChanged('tCoord', domCoordTime, `${physicsState.coordTimeM.toFixed(2)} M`);
+    if (effectiveDtau > 0 || force) {
+      setTextIfChanged('dtau', domDtau, `${effectiveDtau.toFixed(4)} M`);
     }
-    if (domGtt) domGtt.textContent = fmt(g.g_tt);
-    if (domGtphi) domGtphi.textContent = fmt(g.g_tphi);
-    if (domGphit) domGphit.textContent = fmt(g.g_tphi);
-    if (domGrr) domGrr.textContent = fmt(g.g_rr);
-    if (domGthth) domGthth.textContent = `+${g.g_thth.toFixed(2)}`;
-    if (domGphiphi) domGphiphi.textContent = `+${g.g_phiphi.toFixed(2)}`;
+    setTextIfChanged('hamErr', domHamErr, formatSci(geodesicState.hamiltonianErr, 2));
 
-    if (domProperTime) domProperTime.textContent = `${physicsState.properTimeTau.toFixed(2)} M`;
-    if (domCoordTime) domCoordTime.textContent = `${physicsState.coordTimeM.toFixed(2)} M`;
-    if (domDtau) domDtau.textContent = `${effectiveDtau.toFixed(4)} M`;
-    if (domHamErr) domHamErr.textContent = formatSci(geodesicState.hamiltonianErr, 2);
-    if (domPartR) domPartR.textContent = `r = ${geodesicState.r.toFixed(2)} M`;
-    if (domLblPartR) domLblPartR.textContent = `${geodesicState.r.toFixed(2)}M`;
+    if (docksVisible) {
+      const r = Math.max(invariants.rPlus * 1.01, geodesicState.r);
+      const th = geodesicState.theta;
+      const g = evaluateCovariantMetricTensor(r, th, invariants.a);
+      const fmt = (v) => (v >= 0 ? `+${v.toFixed(3)}` : v.toFixed(3));
+      const gtphiStr = fmt(g.g_tphi);
+
+      setTextIfChanged(
+        'tCoords',
+        domTensorCoords,
+        `r = ${r.toFixed(2)}M, θ = ${((th * 180) / Math.PI).toFixed(0)}°`
+      );
+      setTextIfChanged('gtt', domGtt, fmt(g.g_tt));
+      setTextIfChanged('gtphi', domGtphi, gtphiStr);
+      setTextIfChanged('gphit', domGphit, gtphiStr);
+      setTextIfChanged('grr', domGrr, fmt(g.g_rr));
+      setTextIfChanged('gthth', domGthth, `+${g.g_thth.toFixed(2)}`);
+      setTextIfChanged('gphiphi', domGphiphi, `+${g.g_phiphi.toFixed(2)}`);
+      setTextIfChanged('partR', domPartR, `r = ${geodesicState.r.toFixed(2)} M`);
+    }
+
+    if (overlays.getAnnotationsVisible()) {
+      setTextIfChanged('lblPartR', domLblPartR, `${geodesicState.r.toFixed(2)}M`);
+    }
   }
 
   function syncInclinationFromCamera(invariants) {
-    const offset = camera.position.clone().sub(controls.target);
-    const dist = offset.length();
+    scratchOffset.copy(camera.position).sub(controls.target);
+    const dist = scratchOffset.length();
     if (dist < 1e-4) return;
     const liveIncDeg = clamp(
-      (Math.acos(clamp(Math.abs(offset.y) / dist, 0.0, 1.0)) * 180.0) / Math.PI,
+      (Math.acos(clamp(Math.abs(scratchOffset.y) / dist, 0.0, 1.0)) * 180.0) / Math.PI,
       1.0,
       89.5
     );
@@ -414,9 +440,9 @@ export function initTelemetryAndControls({
     const next = !overlays.getAnnotationsVisible();
     overlays.setAnnotationsVisible(next);
     btnAnnotations.classList.toggle('active', next);
+    if (next) updateLiveFrameDOM(getInvariants(), 0.0, true);
   });
 
-  let docksVisible = true;
   const btnDocks = el('btn-toggle-docks');
   const leftDock = el('dock-left');
   const rightDock = el('dock-right');
@@ -425,6 +451,8 @@ export function initTelemetryAndControls({
     leftDock.classList.toggle('collapsed', !docksVisible);
     rightDock.classList.toggle('collapsed', !docksVisible);
     btnDocks.classList.toggle('active', docksVisible);
+    if (docksVisible) updateLiveFrameDOM(getInvariants(), 0.0, true);
+    if (onDocksVisibilityChange) onDocksVisibilityChange(docksVisible);
   };
   btnDocks.addEventListener('click', toggleDocks);
 

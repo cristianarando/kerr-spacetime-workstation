@@ -8,9 +8,11 @@ import { kerrEffectivePotential } from '../physics/geodesic-integrator.js';
 export function createOscilloscope(canvas) {
   const ctx = canvas.getContext('2d');
   let cssWidth = 310;
-  let cssHeight = 196;
+  let cssHeight = 156;
+  let sizeDirty = true;
 
   function resize() {
+    sizeDirty = false;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const rect = canvas.getBoundingClientRect();
     if (rect.width > 10 && rect.height > 10) {
@@ -26,8 +28,19 @@ export function createOscilloscope(canvas) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
+  function invalidateSize() {
+    sizeDirty = true;
+  }
+
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => {
+      sizeDirty = true;
+    });
+    ro.observe(canvas);
+  }
+
   function render(physicsState, invariants, geodesicState) {
-    resize();
+    if (sizeDirty) resize();
 
     const w = cssWidth;
     const h = cssHeight;
@@ -207,5 +220,5 @@ export function createOscilloscope(canvas) {
     }
   }
 
-  return { resize, render };
+  return { resize, invalidateSize, render };
 }

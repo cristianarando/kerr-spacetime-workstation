@@ -4,9 +4,9 @@
 
 :root {
   --bg-void: #050608;
-  --surface-header: rgba(10, 12, 16, 0.90);
-  --surface-dock: rgba(11, 13, 18, 0.84);
-  --surface-section: rgba(19, 22, 30, 0.92);
+  --surface-header: #0a0c10;
+  --surface-dock: #0b0d12;
+  --surface-section: #13161e;
   --surface-control: #151922;
   --surface-control-hover: #1d222f;
   --surface-control-active: #232a3b;
@@ -80,6 +80,12 @@ body {
   cursor: grab;
 }
 
+#canvas-container canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
 #canvas-container:active {
   cursor: grabbing;
 }
@@ -97,7 +103,7 @@ body {
   z-index: 60;
   padding: 6px 14px;
   border-radius: 4px;
-  background-color: rgba(17, 20, 28, 0.96);
+  background-color: #11141c;
   border: 1px solid #475569;
   color: var(--text-primary);
   font-family: 'JetBrains Mono', monospace;
@@ -109,7 +115,7 @@ body {
 }
 
 /* ============================================================================
-   Top Header Command Bar (38px)
+   Top Header Command Bar (40px)
    ============================================================================ */
 .workstation-header {
   position: fixed;
@@ -118,9 +124,8 @@ body {
   right: 0;
   height: 40px;
   background-color: var(--surface-header);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border-hairline);
+  contain: layout style;
   z-index: 30;
   display: flex;
   align-items: center;
@@ -222,8 +227,8 @@ body {
   top: 40px;
   bottom: 28px;
   background-color: var(--surface-dock);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  contain: layout style paint;
+  will-change: transform;
   z-index: 20;
   display: flex;
   flex-direction: column;
@@ -259,8 +264,7 @@ body {
   right: 0;
   height: 28px;
   background-color: var(--surface-header);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  contain: layout style paint;
   border-top: 1px solid var(--border-hairline);
   z-index: 30;
   display: flex;

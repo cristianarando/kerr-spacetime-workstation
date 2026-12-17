@@ -42,6 +42,7 @@ kerr-spacetime-workstation/
 │   │   └── geodesic-integrator.js       # 3D Hamiltonian RK4 solver, mass-shell energy, Carter Q, presets
 │   ├── scene/
 │   │   ├── sky-cubemap.js               # HalfFloat HDR deep-space cubemap baker
+│   │   ├── noise-volume.js              # Pre-baked 64^3 RGBA8 seamless 3D turbulence volume texture
 │   │   └── manifold-layers.js           # Toggleable 3D analytical overlays & CSS2D probes
 │   ├── shaders/
 │   │   ├── colormaps.glsl.js            # Planckian blackbody, EHT 230 GHz synchrotron, & diagnostic maps
