@@ -90,10 +90,15 @@ css2dContainer.appendChild(labelRenderer.domElement);
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
-controls.dampingFactor = 0.055;
+controls.dampingFactor = 0.14;
 controls.target.set(0, 0, 0);
 controls.minDistance = 5.0;
 controls.maxDistance = 180.0;
+
+function flushControlsMomentum() {
+  controls.saveState();
+  controls.reset();
+}
 
 // Half-float HDR render target prevents intensity clamping > 1.0 before bloom & ACES Filmic
 const hdrRenderTarget = new THREE.WebGLRenderTarget(
@@ -126,23 +131,12 @@ const debugInfo = glCtx.getExtension('WEBGL_debug_renderer_info');
 const unmaskedRenderer = debugInfo ? String(glCtx.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) || '') : '';
 const baseRenderer = String(glCtx.getParameter(glCtx.RENDERER) || '');
 const gpuRendererName = `${unmaskedRenderer} ${baseRenderer}`;
-const isSoftwareGPUString = /swiftshader|llvmpipe|softpipe|mesa|software|google swiftshader/i.test(gpuRendererName);
-
-// Probe real GPU execution speed with a 256px sky cubemap + 1x1 readPixels fence before Frame 1
-const probeStart = performance.now();
-let skyCubeTarget = bakeSkyCubemap(renderer, 256);
-const probePx = new Uint8Array(4);
-glCtx.readPixels(0, 0, 1, 1, glCtx.RGBA, glCtx.UNSIGNED_BYTE, probePx);
-const bakeMs = performance.now() - probeStart;
-const isSoftwareOrSlowGPU = isSoftwareGPUString || bakeMs > 28.0;
-if (isSoftwareOrSlowGPU) {
+const isSoftwareGPU = /swiftshader|llvmpipe|softpipe|d3d10warp|microsoft basic render/i.test(gpuRendererName);
+if (isSoftwareGPU) {
   document.documentElement.classList.add('software-gpu');
 }
 
-if (!isSoftwareOrSlowGPU) {
-  skyCubeTarget.dispose();
-  skyCubeTarget = bakeSkyCubemap(renderer, 512);
-}
+const skyCubeTarget = bakeSkyCubemap(renderer, isSoftwareGPU ? 256 : 512);
 
 const invViewProjMatrix = new THREE.Matrix4();
 const viewProjMatrix = new THREE.Matrix4();
@@ -167,8 +161,8 @@ const raytracerMat = new THREE.RawShaderMaterial({
     u_doppler: { value: physicsState.dopplerEnabled },
     u_visualScale: { value: VISUAL_SCALE },
     u_colormap: { value: physicsState.colormapMode },
-    u_maxSteps: { value: isSoftwareOrSlowGPU ? 92 : 220 },
-    u_integratorOrder: { value: isSoftwareOrSlowGPU ? 1 : 2 },
+    u_maxSteps: { value: isSoftwareGPU ? 92 : 220 },
+    u_integratorOrder: { value: isSoftwareGPU ? 1 : 2 },
     u_diskVisible: { value: 1.0 },
     u_jetsVisible: { value: 1.0 },
     u_diskOuter: { value: 12.5 },
@@ -232,12 +226,33 @@ function syncAllWithPhysics() {
 
 gsap.ticker.lagSmoothing(0);
 
-// Adaptive Resolution & Raymarch Budget Controller
+// Adaptive Resolution & Raymarch Budget Controller (steady FBO during camera drag/scroll)
 let isUserOrbiting = false;
 let settleTimeout = null;
 let currentDpr = -1;
-let rollingFrameMs = isSoftwareOrSlowGPU ? 75.0 : 14.0;
-let prevAnimateTimestamp = performance.now();
+let renderedFrameCount = 0;
+let rollingFrameMs = isSoftwareGPU ? 65.0 : 16.7;
+let prevRenderedTimestamp = performance.now();
+let prevLoopRendered = false;
+let adaptiveTier = isSoftwareGPU ? 2 : 0;
+
+function computeNextAdaptiveTier() {
+  if (isSoftwareGPU) return 2;
+  if (renderedFrameCount <= 15) return adaptiveTier;
+  if (adaptiveTier === 0) {
+    if (rollingFrameMs > 44.0) return 2;
+    if (rollingFrameMs > 25.5) return 1;
+    return 0;
+  }
+  if (adaptiveTier === 1) {
+    if (rollingFrameMs < 21.5) return 0;
+    if (rollingFrameMs > 44.0) return 2;
+    return 1;
+  }
+  if (rollingFrameMs < 21.5) return 0;
+  if (rollingFrameMs < 38.0) return 1;
+  return 2;
+}
 
 function applyRenderQuality() {
   const nativeDpr = window.devicePixelRatio || 1;
@@ -247,26 +262,29 @@ function applyRenderQuality() {
   let bloomEnabled = true;
 
   if (physicsState.renderQuality === 'adaptive') {
-    if (isSoftwareOrSlowGPU || rollingFrameMs > 55.0) {
-      targetDpr = isUserOrbiting ? 0.34 : 0.40;
-      maxSteps = isUserOrbiting ? 84 : 104;
+    if (isSoftwareGPU) {
+      targetDpr = 0.36;
+      maxSteps = isUserOrbiting ? 76 : 92;
       integratorOrder = 1;
       bloomEnabled = false;
-    } else if (isUserOrbiting) {
-      targetDpr = Math.min(nativeDpr, 0.95);
-      maxSteps = 140;
-      integratorOrder = 1;
-      bloomEnabled = true;
-    } else if (rollingFrameMs > 30.0) {
-      targetDpr = Math.min(nativeDpr, 0.90);
-      maxSteps = 140;
-      integratorOrder = 1;
-      bloomEnabled = true;
     } else {
-      targetDpr = Math.min(nativeDpr, 1.65);
-      maxSteps = 240;
-      integratorOrder = 2;
-      bloomEnabled = true;
+      adaptiveTier = computeNextAdaptiveTier();
+      if (adaptiveTier === 0) {
+        targetDpr = Math.min(nativeDpr, 1.5);
+        maxSteps = isUserOrbiting && rollingFrameMs > 24.0 ? 180 : 220;
+        integratorOrder = 2;
+        bloomEnabled = true;
+      } else if (adaptiveTier === 1) {
+        targetDpr = Math.min(nativeDpr, 1.0);
+        maxSteps = isUserOrbiting ? 140 : 165;
+        integratorOrder = 1;
+        bloomEnabled = true;
+      } else {
+        targetDpr = Math.min(nativeDpr, 0.75);
+        maxSteps = isUserOrbiting ? 112 : 128;
+        integratorOrder = 1;
+        bloomEnabled = false;
+      }
     }
   } else if (physicsState.renderQuality === 'high') {
     targetDpr = Math.min(nativeDpr, 1.75);
@@ -327,14 +345,14 @@ function exportViewportPNG(filename = 'kerr-black-hole.png') {
   const prevBloom = bloomPass.enabled;
 
   // Render crisp full-pipeline ACESFilmic frame synchronously (fast on software GPU, full RK4+Bloom on hardware GPU)
-  const exportDpr = isSoftwareOrSlowGPU ? 0.50 : 1.0;
-  bloomPass.enabled = !isSoftwareOrSlowGPU;
+  const exportDpr = isSoftwareGPU ? 0.50 : 1.0;
+  bloomPass.enabled = !isSoftwareGPU;
   renderer.setPixelRatio(exportDpr);
   renderer.setSize(w, h);
   composer.setPixelRatio(exportDpr);
   composer.setSize(w, h);
-  raytracerMat.uniforms.u_maxSteps.value = isSoftwareOrSlowGPU ? 105 : 220;
-  raytracerMat.uniforms.u_integratorOrder.value = isSoftwareOrSlowGPU ? 1 : 2;
+  raytracerMat.uniforms.u_maxSteps.value = isSoftwareGPU ? 105 : 220;
+  raytracerMat.uniforms.u_integratorOrder.value = isSoftwareGPU ? 1 : 2;
 
   camera.updateMatrixWorld();
   viewProjMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -385,6 +403,7 @@ uiController = initTelemetryAndControls({
   overlays,
   camera,
   controls,
+  flushControlsMomentum,
   onQualityChange: () => applyRenderQuality(),
   onExportPNG: exportViewportPNG
 });
@@ -393,26 +412,25 @@ syncAllWithPhysics();
 uiController.syncGeodesicSlidersToDOM();
 applyRenderQuality();
 
+if (new URLSearchParams(window.location.search).has('debug')) {
+  window.__kerrDebug = { camera, controls, raytracerMat, physicsState, isSoftwareGPU };
+}
+
 // ============================================================================
 // 4. MAIN SIMULATION & GPU RAY-TRACING LOOP
 // ============================================================================
 const clock = new THREE.Clock();
 let phaseSampleCounter = 0;
-let frameCounter = 0;
 const lastCamPos = new THREE.Vector3(Infinity, Infinity, Infinity);
 const lastCamQuat = new THREE.Quaternion();
 
 function animate() {
-  frameCounter++;
-  const frameStart = performance.now();
-  const realIntervalMs = Math.min(500.0, frameStart - prevAnimateTimestamp);
-  prevAnimateTimestamp = frameStart;
-
-  const delta = Math.min(clock.getDelta(), 0.05);
+  const rawNow = performance.now();
+  const delta = Math.min(clock.getDelta(), 0.10);
   const activeScale = physicsState.isPaused ? 0.0 : physicsState.timeScale;
   const simDelta = delta * activeScale;
-  const subSteps = 6;
-  const totalDtau = simDelta * 2.8;
+  const totalDtau = simDelta * 11.5;
+  const subSteps = Math.max(6, Math.ceil(totalDtau / 0.015));
   const dtau = totalDtau / subSteps;
 
   if (totalDtau > 0) {
@@ -457,16 +475,19 @@ function animate() {
     markSceneDirty(4);
   }
 
-  const shouldRenderFrame = !physicsState.isPaused || camMoved || dirtyFramesLeft > 0;
+  const isAdvancing = !physicsState.isPaused && activeScale > 0.0;
+  const shouldRenderFrame = isAdvancing || camMoved || dirtyFramesLeft > 0;
   if (dirtyFramesLeft > 0) dirtyFramesLeft--;
 
   if (shouldRenderFrame) {
-    // Keep camera matrices & inclination strictly synchronized with GPU ray-tracer
+    renderedFrameCount++;
+
+    // Keep camera matrices, inclination, and relativistic flow time strictly synchronized with GPU ray-tracer
     viewProjMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     invViewProjMatrix.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
     raytracerMat.uniforms.u_camPos.value.copy(camera.position);
-    if (!physicsState.isPaused) {
-      raytracerMat.uniforms.u_time.value += delta * Math.max(0.25, activeScale);
+    if (isAdvancing) {
+      raytracerMat.uniforms.u_time.value += simDelta;
     }
 
     uiController.syncInclinationFromCamera(invariants);
@@ -476,21 +497,27 @@ function animate() {
     composer.render();
     labelRenderer.render(scene, camera);
 
-    if (isSoftwareOrSlowGPU) {
+    if (isSoftwareGPU) {
       glCtx.flush();
     }
 
-    const frameCost = Math.max(performance.now() - frameStart, realIntervalMs);
-    rollingFrameMs = rollingFrameMs * 0.8 + frameCost * 0.2;
-    if (physicsState.renderQuality === 'adaptive' && frameCounter % 4 === 0) {
+    const rawIntervalMs = rawNow - prevRenderedTimestamp;
+    prevRenderedTimestamp = rawNow;
+    if (prevLoopRendered && !isSoftwareGPU && renderedFrameCount > 15 && rawIntervalMs > 1.0 && rawIntervalMs < 250.0) {
+      rollingFrameMs = rollingFrameMs * 0.88 + rawIntervalMs * 0.12;
+    }
+    if (physicsState.renderQuality === 'adaptive' && renderedFrameCount > 15 && renderedFrameCount % 30 === 0) {
       applyRenderQuality();
     }
+    prevLoopRendered = true;
+  } else {
+    prevLoopRendered = false;
   }
 
-  if (physicsState.isPaused && dirtyFramesLeft <= 0 && !camMoved) {
+  if (!isAdvancing && dirtyFramesLeft <= 0 && !camMoved) {
     setTimeout(() => requestAnimationFrame(animate), 120);
-  } else if (isSoftwareOrSlowGPU || rollingFrameMs > 55.0) {
-    setTimeout(() => requestAnimationFrame(animate), 180);
+  } else if (isSoftwareGPU) {
+    setTimeout(() => requestAnimationFrame(animate), 35);
   } else {
     requestAnimationFrame(animate);
   }

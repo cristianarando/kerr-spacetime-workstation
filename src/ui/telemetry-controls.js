@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import gsap from 'gsap';
 import {
   clamp,
+  computeBardeenShadow,
   evaluateCovariantMetricTensor,
   evaluateKretschmannScalar
 } from '../physics/kerr-metric.js';
@@ -57,6 +58,7 @@ export function initTelemetryAndControls({
   overlays,
   camera,
   controls,
+  flushControlsMomentum,
   onQualityChange,
   onExportPNG
 }) {
@@ -149,10 +151,18 @@ export function initTelemetryAndControls({
       physicsState.inclinationDeg = liveIncDeg;
       if (domIncSlider) domIncSlider.value = liveIncDeg.toFixed(1);
       if (domIncVal) domIncVal.textContent = `${liveIncDeg.toFixed(1)}°`;
-      if (invariants && domShadowReadout) {
-        const sh = invariants.shadow;
-        const shapeDesc = sh.asymmetryD > 0.04 ? `D-shift +${sh.centroidShift.toFixed(2)}M` : 'Symmetric';
-        domShadowReadout.textContent = `${sh.meanRadius.toFixed(3)} M (${shapeDesc})`;
+      if (invariants) {
+        invariants.shadow = computeBardeenShadow(
+          invariants.a,
+          (liveIncDeg * Math.PI) / 180.0,
+          invariants.sgn
+        );
+        invariants.bCrit = invariants.shadow.meanRadius;
+        if (domShadowReadout) {
+          const sh = invariants.shadow;
+          const shapeDesc = sh.asymmetryD > 0.04 ? `D-shift +${sh.centroidShift.toFixed(2)}M` : 'Symmetric';
+          domShadowReadout.textContent = `${sh.meanRadius.toFixed(3)} M (${shapeDesc})`;
+        }
       }
     }
   }
@@ -175,18 +185,26 @@ export function initTelemetryAndControls({
     if (animate) {
       gsap.killTweensOf(camera.position);
       gsap.killTweensOf(controls.target);
+      controls.enableDamping = false;
+      gsap.to(controls.target, { x: 0, y: 0, z: 0, duration: 1.05, ease: 'power3.inOut' });
       gsap.to(camera.position, {
         x: nextPos.x,
         y: nextPos.y,
         z: nextPos.z,
         duration: 1.05,
-        ease: 'power3.inOut'
+        ease: 'power3.inOut',
+        onComplete: () => {
+          controls.enableDamping = true;
+          if (flushControlsMomentum) flushControlsMomentum();
+        }
       });
-      gsap.to(controls.target, { x: 0, y: 0, z: 0, duration: 1.05, ease: 'power3.inOut' });
     } else {
       gsap.killTweensOf(camera.position);
+      gsap.killTweensOf(controls.target);
+      controls.enableDamping = true;
       camera.position.copy(controls.target).add(nextPos);
       camera.lookAt(controls.target);
+      if (flushControlsMomentum) flushControlsMomentum();
     }
     syncAllWithPhysics();
   }
@@ -327,7 +345,7 @@ export function initTelemetryAndControls({
   const togglePause = () => {
     physicsState.isPaused = !physicsState.isPaused;
     btnPauseSim.classList.toggle('active', physicsState.isPaused);
-    btnPauseSim.textContent = physicsState.isPaused ? 'Resume dτ' : 'Pause dτ';
+    btnPauseSim.textContent = physicsState.isPaused ? 'Resume τ,t' : 'Pause τ,t';
   };
   btnPauseSim.addEventListener('click', togglePause);
 
@@ -373,8 +391,19 @@ export function initTelemetryAndControls({
         }
         gsap.killTweensOf(camera.position);
         gsap.killTweensOf(controls.target);
-        gsap.to(camera.position, { x: 24, y: -1.5, z: 28, duration: 1.15, ease: 'power3.inOut' });
+        controls.enableDamping = false;
         gsap.to(controls.target, { x: 0, y: -6.4, z: 0, duration: 1.15, ease: 'power3.inOut' });
+        gsap.to(camera.position, {
+          x: 24,
+          y: -1.5,
+          z: 28,
+          duration: 1.15,
+          ease: 'power3.inOut',
+          onComplete: () => {
+            controls.enableDamping = true;
+            if (flushControlsMomentum) flushControlsMomentum();
+          }
+        });
       }
     });
   });
