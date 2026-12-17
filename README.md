@@ -1,123 +1,94 @@
-# Kerr Spacetime & Radiative Accretion Workstation
+# Kerr Spacetime Workstation — General Relativistic Ray-Tracing & Geodesic Workbench
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
-[![WebGL 2.0](https://img.shields.io/badge/WebGL-2.0-green.svg)](https://www.khronos.org/webgl/)
-[![Three.js r160](https://img.shields.io/badge/Three.js-r160-black.svg)](https://threejs.org/)
-[![Physics: General Relativity](https://img.shields.io/badge/Physics-General%20Relativity-informational.svg)]()
-
-An interactive, single-file numerical relativity and astrophysical radiative transfer workstation built with **WebGL 2.0 (Three.js r160)** and custom **GLSL shaders**. 
-
-Designed for researchers, physicists, and graduate students, this simulator evaluates the exact **Boyer-Lindquist metric tensor** for an axisymmetric rotating black hole (Kerr spacetime), integrates timelike and null geodesics via a 4th-order Runge-Kutta (RK4) solver, and models relativistic accretion disk emission using the **Novikov-Thorne** thin-disk formalism.
-
-<img width="1864" height="993" alt="{2FBA0400-C999-4937-84C4-92A67AFEBC72}" src="https://github.com/user-attachments/assets/8786aeec-e473-48bf-b267-e9ca2df78c3d" />
-
+Interactive WebGL 2.0 (`GLSL3`) **General Relativistic Ray-Tracing (GRRT)** and **3D Hamiltonian Geodesic Workstation** for rotating Kerr black holes, built with Three.js, modular native ES6 JavaScript, and zero-dependency Vanilla CSS (no bundler required).
 
 ---
 
-## Key Features & Physical Formalism
+## Key Capabilities & Physics Engine
 
-### 1. Exact Kerr Metric Tensor Evaluation ($G = c = 1$)
-The workstation computes the covariant metric tensor components $g_{\mu\nu}(r, \theta)$ in Boyer-Lindquist coordinates $(t, r, \theta, \phi)$ in real time:
+### 1. GPU Outgoing Kerr-Schild Null-Geodesic Ray-Tracer (WebGL 2.0 `GLSL3`)
+- **Per-Pixel Null Geodesics**: Integrates backward null geodesics in **Outgoing Kerr-Schild** coordinates directly on the GPU, avoiding the Boyer-Lindquist coordinate singularity at the event horizon (`r_+`) while capturing asymmetric **Bardeen (1973)** shadow deformation, prograde/retrograde photon rings, primary and secondary lensed Einstein arches, and azimuthally seamless dual-phase MRI turbulence.
+- **Page & Thorne (1974) Accretion Disk & Covariant Beaming**: Evaluates the exact relativistic thin-disk radiative flux profile (`F(r)` vanishing cleanly at `r_ISCO`), full covariant redshift factor `g`, and Liouville intensity scaling `I_obs = g^4 I_em` (Doppler blueshift on the approaching side, gravitational redshift on the receding side), alongside optional Blandford-Znajek (`P_BZ`) polar jet filaments.
+- **HDR Post-Processing & Depth Sync**: Renders into a `HalfFloatType` `EffectComposer` with subtle `UnrealBloomPass` and `ACESFilmicToneMapping` (`OutputPass`), baking a `512`px HalfFloat starfield cubemap (`bakeSkyCubemap`) for `O(1)` gravitationally lensed deep-space backgrounds and writing `gl_FragDepth` so optional 3D analytical overlays occlude accurately against the event horizon and curved ray-traced disk.
+- **Adaptive Hardware/Software Scaling**: Automatically benchmarks initial GPU frame execution and adapts ray-step budgets (`RK4` / `RK2`), pixel ratio, and bloom passes for smooth interaction across dedicated GPUs and software WebGL contexts.
 
-$$ds^2 = -\left(1 - \frac{2Mr}{\Sigma}\right)dt^2 - \frac{4Mar\sin^2\theta}{\Sigma}dt\,d\phi + \frac{\Sigma}{\Delta}dr^2 + \Sigma\,d\theta^2 + \left(r^2 + a^2 + \frac{2Ma^2r\sin^2\theta}{\Sigma}\right)\sin^2\theta\,d\phi^2$$
+### 2. Exact 3D Boyer-Lindquist Hamiltonian Integrator (`RK4`)
+- **Timelike 6-DOF Solver**: Evolves test-particle trajectories on state `[r, theta, phi, t, p_r, p_theta]` in geometrized units (`G = c = M = 1`, signature `(-, +, +, +)`), solving the exact quadratic mass-shell energy constraint `H = -1/2` via [`solveInitialEnergy`](src/physics/geodesic-integrator.js) and monitoring live Hamiltonian conservation `|H + 1/2|` alongside Carter constant `Q` telemetry.
+- **Exact Equatorial Effective Potential**: Computes `V_eff(r)` including the full spin-energy coupling `-a^2 (E^2 - 1) / (2 r^2)` term and visualizes trajectories in a HiDPI 2D `V_eff(r)` & `(r, dr/dtau)` phase-space oscilloscope with the exact `(E^2 - 1)/2` energy level.
+- **Canonical Geodesic Regimes**:
+  - **Relativistic Apsidal Precession (Bound)**
+  - **Prograde / Retrograde ISCO Circular Orbits** (exact Bardeen-Press-Teukolsky constants)
+  - **Zoom-Whirl Homoclinic Separatrix** (bisected near the unstable circular barrier)
+  - **3D Lense-Thirring Nodal Precession** (inclined non-equatorial frame dragging conserving `Q > 0`)
+  - **Unbound Hyperbolic Scattering & Horizon Plunge**
 
-where:
-* $\Sigma \equiv r^2 + a^2\cos^2\theta$
-* $\Delta \equiv r^2 - 2Mr + a^2$
-* $a \equiv J/M \in [0, M)$ is the specific Kerr spin parameter ($a_* = a/M$).
-
-### 2. Characteristic Relativistic Horizons & Critical Radii
-Following the analytical derivations of **Bardeen, Press, & Teukolsky (1972)**, the engine dynamically solves and renders:
-* **Outer Event Horizon ($r_+$) & Inner Cauchy Horizon ($r_-$):**
-  $$r_\pm = M \pm \sqrt{M^2 - a^2}$$
-* **Static Limit / Ergosphere Boundary ($r_{\text{ergo}}$):**
-  $$r_{\text{ergo}}(\theta) = M + \sqrt{M^2 - a^2\cos^2\theta}$$
-* **Prograde & Retrograde Photon Sphere Orbits ($r_{\text{ph}}^\pm$):**
-  $$r_{\text{ph}}^\pm = 2M \{ 1 + \cos[ \frac{2}{3}\arccos(\mp a_*) ] \}$$
-* **Innermost Stable Circular Orbit ($r_{\text{ISCO}}^\pm$):**
-  $$r_{\text{ISCO}} = M \left( 3 + Z_2 \mp \sqrt{(3 - Z_1)(3 + Z_1 + 2Z_2)} \right)$$
-  with $Z_1 = 1 + (1 - a_*^2)^{1/3}\left[(1 + a_*)^{1/3} + (1 - a_*)^{1/3}\right]$ and $Z_2 = \sqrt{3a_*^2 + Z_1^2}$.
-
-  
-
-### 3. Novikov-Thorne Thin Accretion Disk & Liouville Invariant
-The accretion disk shader implements the relativistic thin-disk temperature and flux profile $F(r)$ vanishing at the boundary $r = r_{\text{ISCO}}$. Observed specific intensity $I_{\text{obs}}$ is computed via Liouville's theorem along null rays:
-
-$$I_{\text{obs}}(\nu_{\text{obs}}) = g^4 I_{\text{em}}(\nu_{\text{em}}), \qquad g = \frac{\nu_{\text{obs}}}{\nu_{\text{em}}} = \frac{1}{u^t (1 - \Omega_K b)}$$
-
-where $\Omega_K = \frac{\sqrt{M}}{r^{3/2} \pm a\sqrt{M}}$ is the Keplerian angular velocity, $b = L_z / E$ is the photon impact parameter, and $g$ is the total relativistic Doppler + gravitational redshift factor.
-
-### 4. RK4 Timelike Geodesic Integrator & Phase-Space Oscilloscope
-Test particle trajectories are integrated in the equatorial plane ($\theta = \pi/2$) using conserved specific energy $E = -u_t$ and specific azimuthal angular momentum $L_z = u_\phi$:
-
-$$\frac{1}{2}\left(\frac{dr}{d\tau}\right)^2 + V_{\text{eff}}(r; a, E, L_z) = \frac{E^2 - 1}{2}$$
-
-$$V_{\text{eff}}(r) = -\frac{M}{r} + \frac{L_z^2 - a^2(E^2 - 1)}{2r^2} - \frac{M(L_z - aE)^2}{r^3}$$
-
-Supports bound eccentric orbits, apsidal relativistic precession, **Zoom-Whirl** separatrix orbits near the unstable circular orbit ($r_{\text{ibco}}$), and plunging trajectories across $r_+$.
-
-### 5. Thermodynamic, Curvature & Electrodynamic Invariants
-Real-time computation of CGS/SI and geometric invariants:
-* **Kretschmann Curvature Scalar ($K = R_{\alpha\beta\gamma\delta}R^{\alpha\beta\gamma\delta}$):**
-  $$K(r, \theta) = \frac{48M^2}{\Sigma^6}\left(r^6 - 15a^2r^4\cos^2\theta + 15a^4r^2\cos^4\theta - a^6\cos^6\theta\right)$$
-* **Horizon Angular Velocity (Frame Dragging):** $\Omega_H = \frac{a}{2Mr_+}$
-* **Surface Gravity ($\kappa$), Hawking Temperature ($T_H$), & Bekenstein-Hawking Entropy ($S_{\text{BH}}/k_B$).**
-* **Blandford-Znajek Relativistic Jet Luminosity ($P_{\text{BZ}}$):** Scaled by horizon magnetic flux $\Phi_{\text{BH}}$ and $\Omega_H^2$.
+### 3. Analytical Kerr Invariants & Optional 3D Manifold Overlays
+- **Analytical Telemetry**: Computes outer/inner horizons (`r_+`, `r_-`), equatorial static limit (`r_ergo`), photon radii (`r_ph+`, `r_ph-`), ISCO (`r_ISCO`), exact analytical **Bardeen shadow** mean radius and D-shift centroid offset, Page-Thorne radiative efficiency (`eta`), horizon angular velocity (`Omega_H`), surface gravity (`kappa`), corrected **Hawking temperature** `T_H = (6.1683e-8 K / M_sun) * (4 * kappa)`, Blandford-Znajek power (`P_BZ`), Kretschmann curvature scalar (`K`), and live covariant metric tensor `g_uv(r, theta)`.
+- **Clean Startup + Toggleable Overlays**: Opens on a clean photorealistic view with all educational 3D meshes (`Test Particle Orbit`, `Ergosphere r_ergo(theta)`, `ISCO & r_ph Rings`, isometric numerical-quadrature `Flamm Embedding`, and `Labels`) off by default and toggleable on demand—plus vertical **Manifold Decomposition** (`y = +8.2, +4.2, -3.5, -11.2`).
 
 ---
 
-## Radiative Transfer Colormaps (GLSL)
+## Modular Architecture
 
-The top command bar allows switching between four physically calibrated spectral transfer representations:
-1. **`0: EHT 230 GHz Synchrotron (afmhot)`**: Perceptually uniform black-red-orange-yellow-white colormap matching Event Horizon Telescope VLBI reconstructions of M87* and Sgr A*.
-2. **`1: Planckian Blackbody Locus (3000K–18000K)`**: True chromaticity mapping across the thermal emission profile of the inner accretion disk.
-3. **`2: Bolometric Specific Intensity (I_ν Monochrome)`**: Pure high-contrast luminance representation of bolometric flux $F(r) \propto g^4 T_{\text{eff}}^4$.
-4. **`3: Relativistic Redshift Factor g (Diverging)`**: Isolates the kinematic Doppler beaming vs. gravitational redshift across the disk plane (blueshifted approaching limb vs. redshifted receding limb).
-
----
-
-## Interface & Controls Guide
-
-### Left Dock: Spacetime & Orbital Parameters
-* **Kerr Spin Parameter ($a_* = J/M^2$):** Adjusts black hole rotation from Schwarzschild ($a_* = 0.000$) to near-extremal Kerr ($a_* = 0.998$, Thorne limit).
-* **Primary Mass ($M / M_\odot$):** Log-scale mass selector from stellar-mass black holes to supermassive regimes ($6.5 \times 10^9 M_\odot$, M87* scale) for SI/CGS conversion.
-* **Eddington Accretion Rate ($\dot{m} = \dot{M}/\dot{M}_{\text{Edd}}$):** Controls disk radiative flux and Blandford-Znajek jet power.
-* **Observer Inclination ($i_{\text{obs}}$):** Sets polar viewing angle ($0^\circ$ face-on to $89^\circ$ edge-on).
-* **Geodesic Initial Conditions ($r_0/M$, $L_z/M$, $e_{\text{rel}}$):** Configures the test particle's initial radial coordinate, angular momentum, and eccentricity.
-* **Orbital Presets:**
-  * `ISCO Circular`: Places the test particle exactly on the marginally stable circular orbit $r_{\text{ISCO}}$.
-  * `Zoom-Whirl`: Configures a high-eccentricity separatrix orbit exhibiting extreme periastron whirl around the photon sphere before zooming out.
-  * `Plunge Orbit`: Sets $L_z < L_{\text{crit}}$ to demonstrate direct capture across the outer event horizon $r_+$.
-
-### Top Command Bar: Manifold Decomposition & Diagnostics
-* **Manifold Layer Toggles:** Independently toggle the Event Horizon ($r_+$), Ergosphere ($r_{\text{ergo}}$), Photon Sphere ($r_{\text{ph}}$), Accretion Disk, Blandford-Znajek Jets, Flamm's Embedding Paraboloid, and 3D Coordinate Annotations.
-* **`Decompose Manifold` (GSAP):** Separates the concentric spacetime boundaries vertically along the spin axis for topological inspection of the inner/outer horizons, ergosphere, and embedding diagram.
-* **`Export State JSON`:** Copies the complete current spacetime metric tensor, horizon radii, thermodynamic quantities, and instantaneous geodesic state vector to the clipboard in structured JSON format.
-
-### Right Dock: Tensor & Phase-Space Diagnostics
-* **Characteristic Radii & Invariants Table:** Live numerical readout in geometric units ($r/M$) and physical units.
-* **Covariant Metric Matrix $g_{\mu\nu}(r, \theta)$:** Live $4 \times 4$ matrix evaluated at the instantaneous coordinates of the test particle.
-* **Dual Oscilloscope Canvas:**
-  * *Top Subplot:* Effective potential curve $V_{\text{eff}}(r/M)$ with live energy level $(E^2-1)/2$ and particle position marker.
-  * *Bottom Subplot:* Symplectic radial phase portrait $(r/M, dr/d\tau)$.
+```text
+kerr-spacetime-workstation/
+├── index.html                           # ES6 import-map shell & observatory DOM layout
+├── styles/
+│   └── workstation.css                  # Pure Vanilla CSS scientific dark theme & software-GPU rules
+├── src/
+│   ├── main.js                          # WebGL2 renderer, HDR EffectComposer, animation & adaptive loop
+│   ├── physics/
+│   │   ├── kerr-metric.js               # Kerr invariants, Bardeen shadow, Page-Thorne flux, Flamm quadrature
+│   │   └── geodesic-integrator.js       # 3D Hamiltonian RK4 solver, mass-shell energy, Carter Q, presets
+│   ├── scene/
+│   │   ├── sky-cubemap.js               # HalfFloat HDR deep-space cubemap baker
+│   │   └── manifold-layers.js           # Toggleable 3D analytical overlays & CSS2D probes
+│   ├── shaders/
+│   │   ├── colormaps.glsl.js            # Planckian blackbody, EHT 230 GHz synchrotron, & diagnostic maps
+│   │   ├── skyfield.glsl.js             # Procedural deep-space galactic band & star PSF shader
+│   │   ├── kerr-raytracer.glsl.js       # GLSL3 Outgoing Kerr-Schild GRRT integrator & disk emission
+│   │   └── manifold-overlays.glsl.js    # Ergosphere wireframe shader
+│   └── ui/
+│       ├── oscilloscope.js              # HiDPI 2D V_eff(r) & phase portrait renderer
+│       └── telemetry-controls.js        # Parameter bindings, camera presets, PNG & JSON exporters
+├── LICENSE
+└── README.md
+```
 
 ---
 
-## Getting Started (Zero Dependencies / Local Execution)
+## Running Locally
 
-The entire workstation is self-contained in a single `index.html` file using ES6 Module Import Maps.
+Because the application uses native ES6 module imports (`importmap` + `./src/...`), serve the directory over a local HTTP server rather than opening `index.html` directly via `file://`:
 
-### Option 1: Direct Browser Execution
-Simply open `index.html` in any modern Chromium, Firefox, or WebKit browser supporting WebGL 2.0.
-
-### Option 2: Local Development Server (Recommended)
 ```bash
-# Clone the repository
-git clone [https://github.com/YOUR_USERNAME/kerr-spacetime-workstation.git](https://github.com/YOUR_USERNAME/kerr-spacetime-workstation.git)
+git clone https://github.com/cristianarando/kerr-spacetime-workstation.git
 cd kerr-spacetime-workstation
 
-# Run with Python 3
+# Option 1: Python 3
 python3 -m http.server 8080
 
-# Or using Node.js (npx)
-npx serve .
+# Option 2: Node.js
+npx serve . -l 8080
+```
+
+Then open `http://localhost:8080` in any WebGL 2.0-capable browser.
+
+---
+
+## Controls & Shortcuts
+
+| Control / Key | Action |
+| :--- | :--- |
+| **Mouse Drag / Scroll** | Orbit `OrbitControls` around the singularity / zoom radial distance |
+| **`H` / `Panels`** | Toggle HUD docks for an unobstructed fullscreen view |
+| **`Space`** | Pause / resume proper-time (`tau`) geodesic integration |
+| **`Export PNG`** | Render and download a clean high-resolution viewport snapshot |
+| **`Export JSON`** | Download live metric parameters, `g_uv`, analytical invariants, and particle state |
+| **`Decompose Manifold`** | Vertically separate horizon layers, ergosphere, critical rings, and Flamm embedding |
+
+---
+
+## License
+
+MIT — see [`LICENSE`](LICENSE).
